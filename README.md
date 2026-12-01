@@ -35,7 +35,7 @@ flowchart LR
 | Cart | Lambda + DynamoDB | TTL 7 days; checkout emits an EventBridge event |
 | Orders | Lambda (VPC) + SQS + RDS MySQL | IAM auth through RDS Proxy, no DB password in Lambda |
 | Frontend | S3 | Private bucket, served only through CloudFront |
-| Login | Amazon Cognito + auth Lambda | Email login; sign-up uses our own email OTP (5 min, newest code only, 5 tries); JWT authorizer protects cart and orders |
+| Login | Amazon Cognito | Email sign-up/login; API Gateway JWT authorizer protects cart and orders |
 | Emails | SMTP (any provider) + notifier Lambda | Order confirmation sent to the signed-in user's email; SMTP password kept in SSM Parameter Store |
 | Monitoring | CloudWatch + SNS | Alarms (Lambda errors, DLQ, API 5xx, RDS CPU) emailed to you + dashboard |
 
@@ -191,8 +191,6 @@ Actions → **Destroy** → Run workflow → type `destroy`. (CloudFront deletio
 - **Login:** the browser signs up/logs in directly against Cognito and sends the ID token as `Authorization: Bearer ...`. API Gateway validates it; Lambdas read the user id (`sub`) and email from the token claims.
 - **Checkout flow:** `POST /api/cart/checkout` → Cart Lambda publishes `CheckoutRequested` to the EventBridge bus → rule → SQS → Order Lambda inserts into MySQL. Failures retry 3 times, then go to the DLQ. The same event also triggers the notifier Lambda, which emails the confirmation through your SMTP server (`smtplib`, STARTTLS/SSL). The SMTP password is stored as an SSM SecureString and read by the Lambda at cold start. The notifier Lambda is outside the VPC, so it reaches the internet directly (the VPC has no NAT, but only the orders Lambda lives there).
 - **Single domain:** CloudFront serves the frontend from S3 and forwards `/api/*` to API Gateway, so the browser needs no CORS configuration.
-
-- **Email OTP:** Cognito's own sign-up code lasts 24 hours and cannot be changed, so public self sign-up is turned off (`allow_admin_create_user_only`). `POST /api/auth/register` creates a *disabled* Cognito user and emails a 6-digit code (hash stored in DynamoDB `shopnova-dev-otp`). Requesting a new code overwrites the old one, so older codes stop working. Codes expire after 5 minutes, allow 5 wrong tries, and need 30 s between sends; Extra anti-abuse rules: `+` aliases are rejected, Gmail dots are ignored (one mailbox = one account), disposable-mail domains are blocked, each IP may register 5 accounts per hour, and `signup_allowed_domains` in `terraform.tfvars` can limit sign-up to chosen domains. Each code is also tied to the browser that requested it (a one-time token returned with the request), so the code does not work from a different browser or device. A correct code enables the user.
 
 ## Troubleshooting
 

@@ -36,20 +36,3 @@ resource "aws_dynamodb_table" "cart" {
     enabled        = true
   }
 }
-
-# One row per email: hashed OTP, 5-minute expiry. A new code overwrites the old row.
-resource "aws_dynamodb_table" "otp" {
-  name         = "${local.name}-otp"
-  billing_mode = "PAY_PER_REQUEST"
-  hash_key     = "email"
-
-  attribute {
-    name = "email"
-    type = "S"
-  }
-
-  ttl {
-    attribute_name = "ttl"
-    enabled        = true
-  }
-}

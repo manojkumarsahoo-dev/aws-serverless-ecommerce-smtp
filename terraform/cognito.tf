@@ -3,9 +3,8 @@ resource "aws_cognito_user_pool" "main" {
   username_attributes      = ["email"]
   auto_verified_attributes = ["email"]
 
-  # Accounts are created only by the auth Lambda (own OTP). The public SignUp API is refused.
   admin_create_user_config {
-    allow_admin_create_user_only = true
+    allow_admin_create_user_only = false # normal self sign-up with Cognito's email code
   }
 
   password_policy {
