@@ -1,0 +1,151 @@
+resource "aws_security_group" "lambda" {
+  name        = "${local.name}-lambda-sg"
+  description = "Order Lambda"
+  vpc_id      = aws_vpc.main.id
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "proxy" {
+  name        = "${local.name}-proxy-sg"
+  description = "RDS Proxy"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "MySQL from Lambda"
+    from_port       = 3306
+    to_port         = 3306
+    protocol        = "tcp"
+    security_groups = [aws_security_group.lambda.id]
+  }
+
+  egress {
+    from_port   = 0
+    to_port     = 0
+    protocol    = "-1"
+    cidr_blocks = ["0.0.0.0/0"]
+  }
+}
+
+resource "aws_security_group" "db" {
+  name        = "${local.name}-db-sg"
+  description = "RDS MySQL"
+  vpc_id      = aws_vpc.main.id
+
+  ingress {
+    description     = "MySQL from RDS Proxy"
+    from_port       = 3306
+    to_port         = 3306
+    protocol        = "tcp"
+    security_groups = [aws_security_group.proxy.id]
+  }
+}
+
+resource "aws_db_subnet_group" "main" {
+  name       = "${local.name}-db-subnets"
+  subnet_ids = aws_subnet.private[*].id
+}
+
+resource "random_password" "db" {
+  length  = 24
+  special = false
+}
+
+resource "aws_db_instance" "main" {
+  identifier              = "${local.name}-mysql"
+  engine                  = "mysql"
+  engine_version          = "8.0"
+  instance_class          = var.db_instance_class
+  allocated_storage       = 20
+  storage_type            = "gp3"
+  storage_encrypted       = true
+  db_name                 = var.db_name
+  username                = var.db_username
+  password                = random_password.db.result
+  db_subnet_group_name    = aws_db_subnet_group.main.name
+  vpc_security_group_ids  = [aws_security_group.db.id]
+  publicly_accessible     = false
+  multi_az                = false # set true for production
+  backup_retention_period = 1
+  skip_final_snapshot     = true
+  deletion_protection     = false
+  apply_immediately       = true
+}
+
+# Credentials used by RDS Proxy to talk to MySQL (Lambda itself uses IAM auth, no password)
+resource "aws_secretsmanager_secret" "db" {
+  name                    = "${local.name}/rds-mysql-credentials"
+  recovery_window_in_days = 0
+}
+
+resource "aws_secretsmanager_secret_version" "db" {
+  secret_id = aws_secretsmanager_secret.db.id
+  secret_string = jsonencode({
+    username = var.db_username
+    password = random_password.db.result
+  })
+}
+
+data "aws_iam_policy_document" "proxy_assume" {
+  statement {
+    actions = ["sts:AssumeRole"]
+    principals {
+      type        = "Service"
+      identifiers = ["rds.amazonaws.com"]
+    }
+  }
+}
+
+resource "aws_iam_role" "proxy" {
+  name               = "${local.name}-rds-proxy-role"
+  assume_role_policy = data.aws_iam_policy_document.proxy_assume.json
+}
+
+resource "aws_iam_role_policy" "proxy" {
+  role = aws_iam_role.proxy.id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Effect   = "Allow"
+      Action   = ["secretsmanager:GetSecretValue"]
+      Resource = aws_secretsmanager_secret.db.arn
+    }]
+  })
+}
+
+resource "aws_db_proxy" "main" {
+  name                   = "${local.name}-proxy"
+  engine_family          = "MYSQL"
+  role_arn               = aws_iam_role.proxy.arn
+  vpc_subnet_ids         = aws_subnet.private[*].id
+  vpc_security_group_ids = [aws_security_group.proxy.id]
+  require_tls            = true
+  idle_client_timeout    = 1800
+
+  auth {
+    auth_scheme = "SECRETS"
+    iam_auth    = "REQUIRED"
+    secret_arn  = aws_secretsmanager_secret.db.arn
+  }
+
+  depends_on = [aws_secretsmanager_secret_version.db, aws_iam_role_policy.proxy]
+}
+
+resource "aws_db_proxy_default_target_group" "main" {
+  db_proxy_name = aws_db_proxy.main.name
+
+  connection_pool_config {
+    max_connections_percent = 90
+  }
+}
+
+resource "aws_db_proxy_target" "main" {
+  db_proxy_name          = aws_db_proxy.main.name
+  target_group_name      = aws_db_proxy_default_target_group.main.name
+  db_instance_identifier = aws_db_instance.main.identifier
+}

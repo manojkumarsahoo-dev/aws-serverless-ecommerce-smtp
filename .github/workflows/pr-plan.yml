@@ -1,0 +1,44 @@
+name: PR Plan
+
+on:
+  pull_request:
+    branches: [main]
+
+env:
+  AWS_REGION: us-east-1
+  TF_VAR_smtp_host: ${{ secrets.SMTP_HOST }}
+  TF_VAR_smtp_port: ${{ secrets.SMTP_PORT }}
+  TF_VAR_smtp_username: ${{ secrets.SMTP_USERNAME }}
+  TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+  TF_VAR_smtp_from_email: ${{ secrets.SMTP_FROM_EMAIL }}
+  TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+      - name: Build Lambda packages
+        working-directory: .
+        run: bash scripts/build.sh
+      - run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=shopnova/dev/terraform.tfstate" \
+            -backend-config="region=us-east-1"
+      - run: terraform validate
+      - run: terraform plan -no-color

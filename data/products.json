@@ -1,0 +1,10 @@
+[
+  {"product_id": "p001", "name": "Wireless Headphones", "category": "electronics", "price": 59.99, "emoji": "🎧", "description": "Bluetooth over-ear headphones"},
+  {"product_id": "p002", "name": "Mechanical Keyboard", "category": "electronics", "price": 79.50, "emoji": "⌨️", "description": "Hot-swappable switches"},
+  {"product_id": "p003", "name": "USB-C Hub", "category": "electronics", "price": 34.00, "emoji": "🔌", "description": "7-in-1 hub"},
+  {"product_id": "p004", "name": "Running Shoes", "category": "fashion", "price": 89.00, "emoji": "👟", "description": "Lightweight daily trainers"},
+  {"product_id": "p005", "name": "Denim Jacket", "category": "fashion", "price": 64.90, "emoji": "🧥", "description": "Classic fit"},
+  {"product_id": "p006", "name": "Coffee Grinder", "category": "home", "price": 42.25, "emoji": "☕", "description": "Burr grinder"},
+  {"product_id": "p007", "name": "Desk Lamp", "category": "home", "price": 27.80, "emoji": "💡", "description": "LED, adjustable"},
+  {"product_id": "p008", "name": "Yoga Mat", "category": "sports", "price": 22.00, "emoji": "🧘", "description": "Non-slip, 6mm"}
+]

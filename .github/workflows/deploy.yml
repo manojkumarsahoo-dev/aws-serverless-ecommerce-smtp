@@ -1,0 +1,101 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: us-east-1
+  TF_VAR_smtp_host: ${{ secrets.SMTP_HOST }}
+  TF_VAR_smtp_port: ${{ secrets.SMTP_PORT }}
+  TF_VAR_smtp_username: ${{ secrets.SMTP_USERNAME }}
+  TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
+  TF_VAR_smtp_from_email: ${{ secrets.SMTP_FROM_EMAIL }}
+  TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
+  TF_IN_AUTOMATION: "true"
+
+# Uncomment for OIDC (no stored keys) - see README "Option B"
+# permissions:
+#   id-token: write
+#   contents: read
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: terraform
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.10.5
+          terraform_wrapper: false
+
+      - name: Configure AWS credentials (access keys)
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          # Option B (OIDC): remove the two key lines above and add:
+          # role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+
+      - name: Build Lambda packages
+        working-directory: .
+        run: bash scripts/build.sh
+
+      - name: Terraform init
+        run: |
+          terraform init \
+            -backend-config="bucket=${{ secrets.TF_STATE_BUCKET }}" \
+            -backend-config="key=shopnova/dev/terraform.tfstate" \
+            -backend-config="region=us-east-1"
+
+      - name: Terraform validate
+        run: terraform validate
+
+      - name: Terraform plan
+        run: terraform plan -out=tfplan
+
+      - name: Terraform apply
+        run: terraform apply -auto-approve tfplan
+
+      - name: Read outputs
+        id: tf
+        run: |
+          echo "bucket=$(terraform output -raw frontend_bucket)" >> "$GITHUB_OUTPUT"
+          echo "dist=$(terraform output -raw cloudfront_distribution_id)" >> "$GITHUB_OUTPUT"
+          echo "table=$(terraform output -raw products_table)" >> "$GITHUB_OUTPUT"
+          echo "url=$(terraform output -raw site_url)" >> "$GITHUB_OUTPUT"
+          echo "client=$(terraform output -raw user_pool_client_id)" >> "$GITHUB_OUTPUT"
+
+      - name: Seed products
+        working-directory: .
+        run: |
+          pip install boto3 --quiet
+          PRODUCTS_TABLE=${{ steps.tf.outputs.table }} python scripts/seed_products.py
+
+      - name: Generate frontend config (Cognito client id)
+        working-directory: .
+        run: echo "window.APP_CONFIG={region:'us-east-1',clientId:'${{ steps.tf.outputs.client }}'};" > frontend/config.js
+
+      - name: Upload frontend to S3
+        working-directory: .
+        run: aws s3 sync frontend/ s3://${{ steps.tf.outputs.bucket }}/ --delete
+
+      - name: Invalidate CloudFront
+        run: aws cloudfront create-invalidation --distribution-id ${{ steps.tf.outputs.dist }} --paths "/*"
+
+      - name: Summary
+        run: echo "### Site URL ${{ steps.tf.outputs.url }}" >> "$GITHUB_STEP_SUMMARY"

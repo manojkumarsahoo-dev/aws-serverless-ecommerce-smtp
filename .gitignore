@@ -1,0 +1,11 @@
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+tfplan
+terraform/.build/
+build/
+__pycache__/
+*.pyc
+.env
+frontend/config.js

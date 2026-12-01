@@ -1,0 +1,65 @@
+name: Create State Bucket
+
+on:
+  workflow_dispatch:
+    inputs:
+      bucket_name:
+        description: "Globally unique S3 bucket name for Terraform state"
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+  contents: read
+
+env:
+  AWS_REGION: us-east-1
+
+jobs:
+  create-state-bucket:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          aws-access-key-id: ${{ secrets.AWS_ACCESS_KEY_ID }}
+          aws-secret-access-key: ${{ secrets.AWS_SECRET_ACCESS_KEY }}
+          aws-region: ${{ env.AWS_REGION }}
+          # Option B (OIDC): remove the two key lines above and add:
+          # role-to-assume: ${{ secrets.AWS_ROLE_ARN }}
+
+      - name: Create and configure S3 state bucket
+        env:
+          BUCKET_NAME: ${{ inputs.bucket_name }}
+          REGION: ${{ env.AWS_REGION }}
+        run: |
+          set -euo pipefail
+
+          aws s3api create-bucket \
+            --bucket "$BUCKET_NAME" \
+            --region "$REGION"
+
+          aws s3api put-bucket-versioning \
+            --bucket "$BUCKET_NAME" \
+            --versioning-configuration Status=Enabled
+
+          aws s3api put-bucket-encryption \
+            --bucket "$BUCKET_NAME" \
+            --server-side-encryption-configuration '{
+              "Rules": [
+                {
+                  "ApplyServerSideEncryptionByDefault": {
+                    "SSEAlgorithm": "aws:kms"
+                  }
+                }
+              ]
+            }'
+
+          aws s3api put-public-access-block \
+            --bucket "$BUCKET_NAME" \
+            --public-access-block-configuration '{
+              "BlockPublicAcls": true,
+              "IgnorePublicAcls": true,
+              "BlockPublicPolicy": true,
+              "RestrictPublicBuckets": true
+            }'
