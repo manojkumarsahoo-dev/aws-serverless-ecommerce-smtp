@@ -64,15 +64,6 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_rate_limit  = 50
   }
 
-  # Public auth routes send emails: hard cap so they cannot be used to flood mailboxes
-  dynamic "route_settings" {
-    for_each = [for k, v in local.routes : k if v.fn == "auth"]
-    content {
-      route_key              = route_settings.value
-      throttling_burst_limit = 5
-      throttling_rate_limit  = 2
-    }
-  }
 }
 
 resource "aws_lambda_permission" "apigw" {
