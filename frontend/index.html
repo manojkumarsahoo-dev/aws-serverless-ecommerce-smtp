@@ -308,7 +308,9 @@ async function checkout() {
 async function loadOrders() {
   if (!user) return;
   try {
-    const r = await api("/orders"); const list = r.orders || [];
+    const r = await api("/orders");
+    if (!Array.isArray(r.orders)) throw new Error("Could not load orders: " + (r.message || "server error") + " - check the orders Lambda logs");
+    const list = r.orders;
     $("orders").innerHTML = list.length ? list.map(o => {
       const d = new Date(String(o.created_at).replace(" ", "T") + "Z");
       return `<div class="order">
