@@ -104,16 +104,19 @@ aws s3api put-public-access-block --bucket $TF_STATE_BUCKET \
 
 ### Step 4 – Add GitHub secrets
 
-Repo → **Settings → Secrets and variables → Actions → New repository secret**. Add exactly these four:
+Repo → **Settings → Secrets and variables → Actions → New repository secret**. Add exactly these nine:
 
 | Secret name | Value |
 |---|---|
 | `AWS_ACCESS_KEY_ID` | access key ID from Step 2 |
 | `AWS_SECRET_ACCESS_KEY` | secret access key from Step 2 |
 | `TF_STATE_BUCKET` | the bucket name from Step 3 |
+| `ALARM_EMAIL` | email that receives CloudWatch alarm notifications |
+| `SMTP_HOST` | SMTP server, e.g. `smtp.gmail.com` or `email-smtp.us-east-1.amazonaws.com` |
+| `SMTP_PORT` | `587` (STARTTLS) or `465` (SSL). Do not use 25 |
+| `SMTP_USERNAME` | SMTP login (Gmail: your address; SES: the SMTP user's access key ID) |
 | `SMTP_PASSWORD` | SMTP password (Gmail: a 16-character **App Password**; SES: the generated SMTP password) |
-
-Everything non-secret (alarm email, SMTP host, port, username, From address) lives in `terraform/terraform.tfvars`. Edit that file and commit it before deploying. Only the SMTP password is a secret.
+| `SMTP_FROM_EMAIL` | "From" address of order emails (must be allowed by your SMTP provider) |
 
 ### Step 5 – Run the deployment
 
@@ -124,7 +127,7 @@ Everything non-secret (alarm email, SMTP host, port, username, From address) liv
 
 ### Step 6 – One-time email setup (alarms)
 
-After the first successful deploy, AWS sends an **SNS subscription confirmation** to `alarm_email` in `terraform/terraform.tfvars` – click **Confirm subscription**, otherwise you get no alarm mails.
+After the first successful deploy, AWS sends an **SNS subscription confirmation** to `ALARM_EMAIL` – click **Confirm subscription**, otherwise you get no alarm mails.
 
 Order emails go out through your SMTP server, so there is nothing to verify in AWS. Provider notes:
 
