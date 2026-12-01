@@ -163,7 +163,7 @@ const money = n => "$" + Number(n).toFixed(2);
 
 let user = localStorage.email && localStorage.idToken ? localStorage.email : null;
 let cart = [];                       // [{product_id,name,price,qty,emoji}]
-let products = [], category = "", authMode = "login", pendingEmail = "";
+let products = [], category = "", authMode = "login", pendingEmail = "", pendingToken = "";
 let pollTimers = [];
 
 /* ---------- helpers ---------- */
@@ -331,7 +331,7 @@ function setAuthMode(m) {
   const cfg = {
     login:   ["Log in", "Welcome back to ShopNova.", "Log in", "Create an account"],
     signup:  ["Create account", "Use an email you can open - we send your order confirmations there.", "Sign up", "I already have an account"],
-    confirm: ["Verify your email", "Enter the 6-digit code we emailed you.", "Verify", "Back to log in"]
+    confirm: ["Verify your email", "Enter the 6-digit code we emailed you. It expires in 5 minutes and only the newest code works.", "Verify", "Back to log in"]
   }[m];
   $("authTitle").textContent = cfg[0]; $("authSub").textContent = cfg[1];
   $("authBtn").textContent = cfg[2]; $("authSwitch").textContent = cfg[3];
@@ -340,23 +340,39 @@ function setAuthMode(m) {
   $("aPw").autocomplete = m === "login" ? "current-password" : "new-password";
 }
 
+function canonEmail(e) {   // same rule as the server: Gmail dots / googlemail.com are one mailbox
+  e = e.trim().toLowerCase(); const [l, d] = e.split("@");
+  return d === "gmail.com" || d === "googlemail.com" ? l.replace(/\./g, "") + "@gmail.com" : e;
+}
+
 async function submitAuth() {
-  const email = ($("aEmail").value.trim() || pendingEmail).toLowerCase(), pw = $("aPw").value;
+  const email = canonEmail($("aEmail").value || pendingEmail), pw = $("aPw").value;
   $("authErr").textContent = ""; $("authBtn").disabled = true;
   try {
     if (authMode === "signup") {
-      await cog("SignUp", { ClientId: CFG.clientId, Username: email, Password: pw, UserAttributes: [{ Name: "email", Value: email }] });
+      pendingToken = (await authApi("register", { email, password: pw })).token;
       pendingEmail = email; setAuthMode("confirm"); toast("Verification code sent to " + email, "ok");
     } else if (authMode === "confirm") {
-      await cog("ConfirmSignUp", { ClientId: CFG.clientId, Username: pendingEmail || email, ConfirmationCode: $("aCode").value.trim() });
+      await authApi("verify-otp", { email: pendingEmail || email, code: $("aCode").value.trim(), token: pendingToken });
       toast("Email verified - logging you in", "ok"); await doLogin(pendingEmail || email, pw);
     } else {
       await doLogin(email, pw);
     }
   } catch (e) {
-    if ((e.type || "").includes("UserNotConfirmed")) { pendingEmail = email; setAuthMode("confirm"); $("authErr").textContent = "Please verify your email first."; }
-    else $("authErr").textContent = e.message;
+    if (authMode === "login" && /UserNotConfirmed|disabled/i.test((e.type || "") + (e.message || ""))) {
+      pendingEmail = email; setAuthMode("confirm"); $("authErr").textContent = "Please verify your email first - we sent a new code.";
+      try { pendingToken = (await authApi("send-otp", { email })).token; } catch {}
+    } else if (authMode === "login" && /NotAuthorized/i.test(e.type || "")) {
+      $("authErr").textContent = e.message + " (Email not verified yet? Choose Create account and use the same email to get a new code.)";
+    } else $("authErr").textContent = e.message;
   } finally { $("authBtn").disabled = false; }
+}
+
+async function authApi(action, body) {
+  const r = await fetch("/api/auth/" + action, { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body) });
+  const d = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(d.message || "Request failed (" + r.status + ")");
+  return d;
 }
 
 async function doLogin(email, pw) {
@@ -383,7 +399,7 @@ async function mergeCartAfterLogin() {
 }
 
 async function resendCode() {
-  try { await cog("ResendConfirmationCode", { ClientId: CFG.clientId, Username: pendingEmail }); toast("New code sent", "ok"); }
+  try { pendingToken = (await authApi("send-otp", { email: pendingEmail })).token; toast("New code sent - older codes no longer work", "ok"); }
   catch (e) { $("authErr").textContent = e.message; }
 }
 

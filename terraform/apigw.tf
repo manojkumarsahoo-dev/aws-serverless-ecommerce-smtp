@@ -3,6 +3,7 @@ locals {
     catalog = aws_lambda_function.catalog.arn
     cart    = aws_lambda_function.cart.arn
     orders  = aws_lambda_function.orders.arn
+    auth    = aws_lambda_function.auth.arn
   }
 
   # auth = true -> requires a valid Cognito ID token
@@ -13,6 +14,9 @@ locals {
     "PUT /api/cart"              = { fn = "cart", auth = true }
     "POST /api/cart/checkout"    = { fn = "cart", auth = true }
     "GET /api/orders"            = { fn = "orders", auth = true }
+    "POST /api/auth/register"    = { fn = "auth", auth = false }
+    "POST /api/auth/send-otp"    = { fn = "auth", auth = false }
+    "POST /api/auth/verify-otp"  = { fn = "auth", auth = false }
   }
 }
 
@@ -59,6 +63,16 @@ resource "aws_apigatewayv2_stage" "default" {
     throttling_burst_limit = 100
     throttling_rate_limit  = 50
   }
+
+  # Public auth routes send emails: hard cap so they cannot be used to flood mailboxes
+  dynamic "route_settings" {
+    for_each = [for k, v in local.routes : k if v.fn == "auth"]
+    content {
+      route_key              = route_settings.value
+      throttling_burst_limit = 5
+      throttling_rate_limit  = 2
+    }
+  }
 }
 
 resource "aws_lambda_permission" "apigw" {
@@ -69,5 +83,5 @@ resource "aws_lambda_permission" "apigw" {
   principal     = "apigateway.amazonaws.com"
   source_arn    = "${aws_apigatewayv2_api.main.execution_arn}/*/*"
 
-  depends_on = [aws_lambda_function.catalog, aws_lambda_function.cart, aws_lambda_function.orders]
+  depends_on = [aws_lambda_function.catalog, aws_lambda_function.cart, aws_lambda_function.orders, aws_lambda_function.auth]
 }

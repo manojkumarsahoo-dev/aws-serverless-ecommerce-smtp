@@ -9,12 +9,7 @@ on:
 
 env:
   AWS_REGION: us-east-1
-  TF_VAR_smtp_host: ${{ secrets.SMTP_HOST }}
-  TF_VAR_smtp_port: ${{ secrets.SMTP_PORT }}
-  TF_VAR_smtp_username: ${{ secrets.SMTP_USERNAME }}
   TF_VAR_smtp_password: ${{ secrets.SMTP_PASSWORD }}
-  TF_VAR_smtp_from_email: ${{ secrets.SMTP_FROM_EMAIL }}
-  TF_VAR_alarm_email: ${{ secrets.ALARM_EMAIL }}
   TF_IN_AUTOMATION: "true"
 
 # Uncomment for OIDC (no stored keys) - see README "Option B"

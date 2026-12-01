@@ -23,6 +23,12 @@ data "archive_file" "notifier" {
   output_path = "${path.module}/.build/notifier.zip"
 }
 
+data "archive_file" "auth" {
+  type        = "zip"
+  source_dir  = "${path.module}/../app/auth"
+  output_path = "${path.module}/.build/auth.zip"
+}
+
 data "aws_iam_policy_document" "lambda_assume" {
   statement {
     actions = ["sts:AssumeRole"]
@@ -208,6 +214,61 @@ resource "aws_lambda_function" "notifier" {
 
   environment {
     variables = {
+      SMTP_HOST           = var.smtp_host
+      SMTP_PORT           = tostring(var.smtp_port)
+      SMTP_USERNAME       = var.smtp_username
+      FROM_EMAIL          = var.smtp_from_email
+      SMTP_PASSWORD_PARAM = aws_ssm_parameter.smtp_password.name
+    }
+  }
+
+  depends_on = [aws_cloudwatch_log_group.lambda, aws_iam_role_policy_attachment.basic]
+}
+
+resource "aws_iam_role_policy" "auth" {
+  role = aws_iam_role.lambda["auth"].id
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [
+      {
+        Effect = "Allow"
+        Action = [
+          "cognito-idp:AdminGetUser", "cognito-idp:AdminCreateUser", "cognito-idp:AdminSetUserPassword",
+          "cognito-idp:AdminDisableUser", "cognito-idp:AdminEnableUser",
+          "cognito-idp:AdminUpdateUserAttributes", "cognito-idp:AdminDeleteUser"
+        ]
+        Resource = aws_cognito_user_pool.main.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["dynamodb:GetItem", "dynamodb:PutItem", "dynamodb:UpdateItem", "dynamodb:DeleteItem"]
+        Resource = aws_dynamodb_table.otp.arn
+      },
+      {
+        Effect   = "Allow"
+        Action   = ["ssm:GetParameter"]
+        Resource = aws_ssm_parameter.smtp_password.arn
+      }
+    ]
+  })
+}
+
+resource "aws_lambda_function" "auth" {
+  function_name    = "${local.name}-auth"
+  role             = aws_iam_role.lambda["auth"].arn
+  runtime          = "python3.12"
+  architectures    = ["arm64"]
+  handler          = "handler.handler"
+  filename         = data.archive_file.auth.output_path
+  source_code_hash = data.archive_file.auth.output_base64sha256
+  memory_size      = 128
+  timeout          = 15
+
+  environment {
+    variables = {
+      USER_POOL_ID        = aws_cognito_user_pool.main.id
+      OTP_TABLE           = aws_dynamodb_table.otp.name
+      ALLOWED_DOMAINS     = join(",", var.signup_allowed_domains)
       SMTP_HOST           = var.smtp_host
       SMTP_PORT           = tostring(var.smtp_port)
       SMTP_USERNAME       = var.smtp_username

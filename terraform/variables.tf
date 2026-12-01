@@ -60,6 +60,12 @@ variable "smtp_from_email" {
   description = "From address for order confirmation emails (must be allowed by your SMTP provider)"
 }
 
+variable "signup_allowed_domains" {
+  type        = list(string)
+  default     = []
+  description = "If not empty, only these email domains may sign up, e.g. [\"gmail.com\"]"
+}
+
 variable "alarm_email" {
   type        = string
   description = "Email that receives CloudWatch alarm notifications"

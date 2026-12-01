@@ -6,6 +6,6 @@ data "aws_availability_zones" "available" {
 locals {
   name      = "${var.project_name}-${var.environment}"
   azs       = slice(data.aws_availability_zones.available.names, 0, 2)
-  api_functions = toset(["catalog", "cart", "orders"])
-  functions     = toset(["catalog", "cart", "orders", "notifier"])
+  api_functions = toset(["catalog", "cart", "orders", "auth"])
+  functions     = toset(["catalog", "cart", "orders", "auth", "notifier"])
 }

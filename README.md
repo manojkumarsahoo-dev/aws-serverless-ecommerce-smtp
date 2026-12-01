@@ -35,7 +35,7 @@ flowchart LR
 | Cart | Lambda + DynamoDB | TTL 7 days; checkout emits an EventBridge event |
 | Orders | Lambda (VPC) + SQS + RDS MySQL | IAM auth through RDS Proxy, no DB password in Lambda |
 | Frontend | S3 | Private bucket, served only through CloudFront |
-| Login | Amazon Cognito | Email sign-up/login; API Gateway JWT authorizer protects cart and orders |
+| Login | Amazon Cognito + auth Lambda | Email login; sign-up uses our own email OTP (5 min, newest code only, 5 tries); JWT authorizer protects cart and orders |
 | Emails | SMTP (any provider) + notifier Lambda | Order confirmation sent to the signed-in user's email; SMTP password kept in SSM Parameter Store |
 | Monitoring | CloudWatch + SNS | Alarms (Lambda errors, DLQ, API 5xx, RDS CPU) emailed to you + dashboard |
 
@@ -104,19 +104,16 @@ aws s3api put-public-access-block --bucket $TF_STATE_BUCKET \
 
 ### Step 4 – Add GitHub secrets
 
-Repo → **Settings → Secrets and variables → Actions → New repository secret**. Add exactly these eleven:
+Repo → **Settings → Secrets and variables → Actions → New repository secret**. Add exactly these four:
 
 | Secret name | Value |
 |---|---|
 | `AWS_ACCESS_KEY_ID` | access key ID from Step 2 |
 | `AWS_SECRET_ACCESS_KEY` | secret access key from Step 2 |
 | `TF_STATE_BUCKET` | the bucket name from Step 3 |
-| `SMTP_HOST` | SMTP server, e.g. `smtp.gmail.com` or `email-smtp.us-east-1.amazonaws.com` |
-| `SMTP_PORT` | `587` (STARTTLS) or `465` (SSL). Do not use 25 |
-| `SMTP_USERNAME` | SMTP login (Gmail: your address; SES: the SMTP user's access key ID) |
 | `SMTP_PASSWORD` | SMTP password (Gmail: a 16-character **App Password**; SES: the generated SMTP password) |
-| `SMTP_FROM_EMAIL` | "From" address of order emails (must be allowed by your SMTP provider) |
-| `ALARM_EMAIL` | email that receives CloudWatch alarm notifications (can be the same address) |
+
+Everything non-secret (alarm email, SMTP host, port, username, From address) lives in `terraform/terraform.tfvars`. Edit that file and commit it before deploying. Only the SMTP password is a secret.
 
 ### Step 5 – Run the deployment
 
@@ -127,7 +124,7 @@ Repo → **Settings → Secrets and variables → Actions → New repository sec
 
 ### Step 6 – One-time email setup (alarms)
 
-After the first successful deploy, AWS sends an **SNS subscription confirmation** to `ALARM_EMAIL` – click **Confirm subscription**, otherwise you get no alarm mails.
+After the first successful deploy, AWS sends an **SNS subscription confirmation** to `alarm_email` in `terraform/terraform.tfvars` – click **Confirm subscription**, otherwise you get no alarm mails.
 
 Order emails go out through your SMTP server, so there is nothing to verify in AWS. Provider notes:
 
@@ -194,6 +191,8 @@ Actions → **Destroy** → Run workflow → type `destroy`. (CloudFront deletio
 - **Login:** the browser signs up/logs in directly against Cognito and sends the ID token as `Authorization: Bearer ...`. API Gateway validates it; Lambdas read the user id (`sub`) and email from the token claims.
 - **Checkout flow:** `POST /api/cart/checkout` → Cart Lambda publishes `CheckoutRequested` to the EventBridge bus → rule → SQS → Order Lambda inserts into MySQL. Failures retry 3 times, then go to the DLQ. The same event also triggers the notifier Lambda, which emails the confirmation through your SMTP server (`smtplib`, STARTTLS/SSL). The SMTP password is stored as an SSM SecureString and read by the Lambda at cold start. The notifier Lambda is outside the VPC, so it reaches the internet directly (the VPC has no NAT, but only the orders Lambda lives there).
 - **Single domain:** CloudFront serves the frontend from S3 and forwards `/api/*` to API Gateway, so the browser needs no CORS configuration.
+
+- **Email OTP:** Cognito's own sign-up code lasts 24 hours and cannot be changed, so public self sign-up is turned off (`allow_admin_create_user_only`). `POST /api/auth/register` creates a *disabled* Cognito user and emails a 6-digit code (hash stored in DynamoDB `shopnova-dev-otp`). Requesting a new code overwrites the old one, so older codes stop working. Codes expire after 5 minutes, allow 5 wrong tries, and need 30 s between sends; the three auth routes are also capped at 2 req/s in API Gateway. Extra anti-abuse rules: `+` aliases are rejected, Gmail dots are ignored (one mailbox = one account), disposable-mail domains are blocked, each IP may register 5 accounts per hour, and `signup_allowed_domains` in `terraform.tfvars` can limit sign-up to chosen domains. Each code is also tied to the browser that requested it (a one-time token returned with the request), so the code does not work from a different browser or device. A correct code enables the user.
 
 ## Troubleshooting
 
