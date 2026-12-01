@@ -1,60 +1,56 @@
-# ShopNova — Serverless E-Commerce Architecture on AWS (`us-east-1`)
+# 🛒 ShopNova — Serverless E-Commerce Architecture on AWS
 
-Terraform + GitHub Actions implementation of an **Optimized Serverless E-Commerce Architecture on AWS**, adapted for cost efficiency, zero hardcoded secrets, and event-driven resilience.
+![AWS](https://img.shields.io/badge/AWS-us--east--1-FF9900?style=for-the-badge&logo=amazonaws&logoColor=white)
+![Terraform](https://img.shields.io/badge/Terraform-%3E%3D1.10-7B42BC?style=for-the-badge&logo=terraform&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3.12-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![GitHub Actions](https://img.shields.io/badge/CI%2FCD-GitHub_Actions-2088FF?style=for-the-badge&logo=githubactions&logoColor=white)
 
----
-
-## Key Adaptations from Reference Blueprint
-
-* **Region Lock (`us-east-1` only):** Enforced via Terraform variable validation so CloudFront, global WAFv2, and regional services stay aligned in a single stack.
-* **Database & Connection Pooling:** Uses **Amazon RDS for MySQL** behind **RDS Proxy** with IAM authentication instead of Amazon Aurora Serverless.
-* **Catalog Search:** Uses **Amazon DynamoDB** (`category-index` GSI + Lambda query filtering) instead of Amazon OpenSearch Service.
-* **Decoupled Notifications:** Uses **EventBridge + SQS (with Dead-Letter Queue) + Notifier Lambda + external SMTP** with credentials stored in **SSM Parameter Store (`SecureString`)**.
+A production-minded, Infrastructure-as-Code (**Terraform + GitHub Actions**) implementation of an **Optimized Serverless E-Commerce Architecture on AWS**, engineered for **zero-secret database/SMTP posture**, **event-driven resilience**, and **cost efficiency**.
 
 ---
 
-## Architecture Flow
+## 🎯 Architectural Adaptations from Reference Blueprint
 
-* **Edge & Delivery:** `Users` -> `AWS WAF` -> `Amazon CloudFront`
-  * Default traffic (`/*`) -> Private `Amazon S3` bucket via Origin Access Control (OAC)
-  * API traffic (`/api/*`) -> `Amazon API Gateway (HTTP API)` protected by a Cognito JWT authorizer on cart and order routes
-* **Catalog & Cart:**
-  * `GET /api/products` -> `Lambda: catalog` -> `DynamoDB (products + category-index)`
-  * Cart routes -> `Lambda: cart` -> `DynamoDB (cart, 7-day TTL)` -> emits `CheckoutRequested` event to `Amazon EventBridge`
-* **Orders & Email:**
-  * `EventBridge` -> `SQS Queue (+ DLQ)` -> `Lambda: orders (in VPC)` -> `RDS Proxy (IAM Auth)` -> `RDS MySQL`
-  * `EventBridge` -> `Lambda: notifier` -> fetches SMTP password from `SSM Parameter Store` at cold start -> sends confirmation email via external `SMTP` server
-* **CI/CD & Observability:**
-  * `GitHub Actions` runs `terraform apply`, seeds products, syncs `frontend/` to S3, and invalidates CloudFront
-  * `CloudWatch Alarms + SNS` alert on Lambda errors, SQS DLQ depth, API 5xx responses, and RDS CPU
+Rather than blindly deploying expensive managed clusters, this implementation adapts the standard AWS reference diagram into a practical, cost-conscious production pattern:
+
+* **Region Lock (`us-east-1` only):** Enforced via Terraform variable validation so CloudFront, global WAFv2, and regional services deploy cleanly in a single stack.
+* **Amazon Aurora Serverless ➔ Amazon RDS for MySQL + RDS Proxy:** Uses IAM database authentication via RDS Proxy (zero hardcoded DB passwords in Lambda) while keeping relational ACID guarantees predictable.
+* **Amazon OpenSearch Service ➔ DynamoDB GSI + Lambda Filtering:** Eliminates idle search cluster costs by indexing categories with a `category-index` GSI and lightweight Lambda query filtering.
+* **Decoupled SMTP Notifications:** Uses EventBridge + SQS (with Dead-Letter Queue) and an external SMTP provider backed by **SSM Parameter Store (`SecureString`)**.
 
 ---
 
-## Service Summary
+## 🏗️ System Architecture
 
-| Layer | Service | Notes |
-| :--- | :--- | :--- |
-| Edge | AWS WAF + CloudFront | Managed rules + `1,000 req / 5 min / IP` rate limit; private S3 via OAC; single domain avoids CORS |
-| API | API Gateway HTTP API | Throttling `50 rps` / `100 burst`; Cognito JWT authorizer protects cart and orders |
-| Auth | Amazon Cognito | Email sign-up/login; passes user `sub` and email claims to Lambdas |
-| Catalog | Lambda + DynamoDB | `category-index` GSI + filtered scan on `name_lower` for small catalogs |
-| Cart | Lambda + DynamoDB | 7-day TTL; checkout emits `CheckoutRequested` to EventBridge |
-| Orders | SQS + Lambda (VPC) + RDS Proxy + MySQL | Retries 3 times before DLQ; IAM auth token via `boto3`; no DB password in Lambda; no NAT Gateway required |
-| Email | EventBridge + Lambda + SSM + SMTP | `smtplib` (STARTTLS/SSL); SMTP password stored as SSM `SecureString` |
-| Monitoring | CloudWatch + SNS | Alarms (Lambda errors, DLQ, API 5xx, RDS CPU) emailed to you + dashboard |
-| IaC / CI/CD | Terraform + GitHub Actions | Build Lambda package, `terraform init/validate/plan/apply`, seed DB, sync S3, invalidate CloudFront |
+```mermaid
+flowchart LR
+    Users([👤 Users])
+    GHA([⚙️ GitHub Actions<br/>terraform apply & S3 sync])
 
----
+    Users -.->|Sign-up / JWT Login| Cognito[🔐 Amazon Cognito]
+    Users --> WAF[🛡️ AWS WAF]
+    WAF --> CF[🌐 Amazon CloudFront]
+    GHA -.->|Deploy Frontend & IaC| CF
 
-## Repository Layout
+    CF -->|Default /*| S3[(🪣 S3 Frontend<br/>Private + OAC)]
+    CF -->|/api/*| APIGW[🚪 API Gateway<br/>HTTP API + JWT Auth]
 
-```text
-terraform/        all infrastructure (VPC, RDS, Proxy, Lambda, API GW, CloudFront, WAF ...)
-app/catalog       product catalog Lambda
-app/cart          cart Lambda
-app/orders        order Lambda (+ requirements.txt for pymysql)
-app/notifier      SMTP order confirmation Lambda
-frontend/         static ShopNova UI
-data/products.json  seed data
-scripts/          build.sh (packages Lambda), seed_products.py
-.github/workflows deploy.yml, pr-plan.yml, destroy.yml
+    APIGW --> CatLambda[λ Catalog]
+    CatLambda --> DDBProd[(🗄️ DynamoDB<br/>products + category-index)]
+
+    APIGW --> CartLambda[λ Cart]
+    CartLambda --> DDBCart[(🗄️ DynamoDB<br/>cart · 7d TTL)]
+    CartLambda -->|CheckoutRequested| EB[⚡ EventBridge Bus]
+
+    EB --> SQS[📨 SQS Queue + DLQ]
+    SQS --> OrdLambda[λ Orders<br/>Private VPC Subnets]
+    OrdLambda -->|IAM Auth| Proxy[🔌 RDS Proxy]
+    Proxy --> RDS[(🐬 RDS MySQL)]
+
+    EB --> NotifLambda[λ Notifier]
+    SSM[(🔑 SSM Parameter Store<br/>SMTP Credentials)] -.-> NotifLambda
+    NotifLambda -->|STARTTLS / SSL| SMTP([✉️ External SMTP Server])
+
+    subgraph Observability [📊 Monitoring & Incident Alerting]
+        CW[CloudWatch Alarms<br/>Lambda · DLQ · 5xx · RDS CPU] --> SNS[Amazon SNS] --> Admin([🚨 Ops Email])
+    end
