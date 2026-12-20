@@ -52,6 +52,23 @@ resource "aws_cloudwatch_metric_alarm" "api_5xx" {
   alarm_actions       = [aws_sns_topic.alerts.arn]
 }
 
+# High load: emails the owner when the API receives many requests in 5 minutes.
+# Lower the threshold (for example 20) to test it live, then raise it again.
+resource "aws_cloudwatch_metric_alarm" "api_high_load" {
+  alarm_name          = "${local.name}-api-high-load"
+  alarm_description   = "API request count is high"
+  namespace           = "AWS/ApiGateway"
+  metric_name         = "Count"
+  dimensions          = { ApiId = aws_apigatewayv2_api.main.id }
+  statistic           = "Sum"
+  period              = 300
+  evaluation_periods  = 1
+  threshold           = 500
+  comparison_operator = "GreaterThanOrEqualToThreshold"
+  treat_missing_data  = "notBreaching"
+  alarm_actions       = [aws_sns_topic.alerts.arn]
+}
+
 resource "aws_cloudwatch_metric_alarm" "rds_cpu" {
   alarm_name          = "${local.name}-rds-cpu-high"
   namespace           = "AWS/RDS"
